@@ -4,6 +4,9 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../models');
@@ -265,9 +268,15 @@ router.post('/patrones', verifyAdmin, subirPdf, async (req, res) => {
     const patronDir = path.join(__dirname, '../../uploads/patrones', patronId);
     if (!fs.existsSync(patronDir)) fs.mkdirSync(patronDir, { recursive: true });
 
-    const { execSync } = require('child_process');
-    execSync(`pdftoppm -jpeg -r 150 "${pdfPath}" "${path.join(patronDir, 'pagina')}"`, { timeout: 60000 });
-    
+    // Conversión asíncrona: no bloquea el servidor y tiene margen para PDFs grandes
+    // (el timeout queda por debajo de proxy_read_timeout de nginx, 120s)
+    try {
+      await execFileAsync('pdftoppm', ['-jpeg', '-r', '150', pdfPath, path.join(patronDir, 'pagina')], { timeout: 110000 });
+    } catch (e) {
+      fs.rmSync(patronDir, { recursive: true, force: true });
+      throw new Error(e.killed ? 'el PDF tardó demasiado en convertirse; prueba con un archivo más pequeño' : e.message);
+    }
+
     const totalPaginas = fs.readdirSync(patronDir).filter(f => f.endsWith('.jpg')).length;
     const thumbnailPath = `/uploads/patrones/${patronId}/pagina_1.jpg`;
 
